@@ -1,0 +1,361 @@
+---
+title: "Resultats devoir"
+author: "Joseph NGOUDA"
+date: "2026-02-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# Thème : Quel est le profil du touriste le plus satisfait ? et Quels services (Sport, Confort, Nature) impactent le plus cette satisfaction ?
+
+### 1. Préparation de l'environnement et des données
+
+-   **Importation :**
+
+    ```{r}
+    library("readxl")
+    dfVacances = read_excel("Vacances.xlsx")
+    ```
+
+-   Affichage de premières lignes
+
+    ```{r}
+    print(head(dfVacances, 10))
+    ```
+
+    Structure de la dataframe
+
+    ```{r}
+    str(dfVacances)
+    ```
+
+-   **Nettoyage :**
+
+    Renommage des colonnes
+
+    ```{r}
+    names(dfVacances) = gsub("^[0-9]+\\.\\s+", "", names(dfVacances))
+    names(dfVacances) <- gsub("[ ']", "_", names(dfVacances))
+    names(dfVacances) <- iconv(names(dfVacances), from = "UTF-8", to = "ASCII//TRANSLIT")
+    names(dfVacances) <- gsub("['^]", "", names(dfVacances))
+
+    print(names(dfVacances))
+    ```
+
+    Convertir les variables catégorielles en `factor` (Sexe, Mode d'hébergement, CSP, etc.).
+
+    ```{r}
+    colonnes_texte <- names(dfVacances)[sapply(dfVacances, is.character)]
+    print(colonnes_texte)
+
+    dfVacances[colonnes_texte] <- lapply(dfVacances[colonnes_texte], as.factor)
+
+    str(dfVacances)
+    ```
+
+    Gérer les valeurs manquantes (`NA`) identifiées
+
+    ```{r}
+    sapply(dfVacances, function(x) sum(is.na(x)))
+    ```
+
+    ```{r}
+    # Liste des colonnes facteurs avec des NA
+    vars_facteurs = c("Lieu_de_sejour", "Mode_d_hebergement", "Premier_sejour", "CSP", "Region_d_origine")
+
+    for (col in vars_facteurs) {
+      # 1. Ajouter "Inconnu" aux niveaux possibles du facteur
+      levels(dfVacances[[col]]) = c(levels(dfVacances[[col]]), "Inconnu")
+      # 2. Remplacer les NA par "Inconnu"
+      dfVacances[[col]][is.na(dfVacances[[col]])] = "Inconnu"
+    }
+
+    # Remplacement par la médiane pour la Durée
+    med_duree = median(dfVacances$Duree_du_sejour, na.rm = TRUE)
+    dfVacances$Duree_du_sejour[is.na(dfVacances$Duree_du_sejour)] = med_duree
+
+    # Remplacement par la médiane pour l'Age
+    med_age = median(dfVacances$Age, na.rm = TRUE)
+    dfVacances$Age[is.na(dfVacances$Age)] = med_age
+
+    sapply(dfVacances, function(x) sum(is.na(x)))
+    ```
+
+    ```{r}
+    str(dfVacances)
+    ```
+
+-   **Recodage :** S'assurer que les variables d'opinion (12 à 21) sont bien numériques (échelle de Likert de 1 à 5).
+
+    ```{r}
+    vars_opinion <- c("Soleil", "Sport", "Contacts", "Club", "Monde", "Confort", "Nature", "Tout_compris", "Repos_calme", "Famille")
+
+    summary(dfVacances[vars_opinion])
+    ```
+
+### 2. Analyse Descriptive (Exploration)
+
+Cette étape permet de comprendre le profil de vos répondants et la distribution de la satisfaction.
+
+-   **Profil des touristes :** Statistiques descriptives sur l'âge, le sexe et la CSP.
+
+    ```{r}
+    # Statistiques pour l'Age
+    cat("--- Statistiques pour l'Age ---\n")
+    summary(dfVacances$Age)
+
+    # Répartition pour le Sexe et la CSP (Fréquences)
+    cat("\n--- Répartition pour le Sexe ---\n")
+    table(dfVacances$Sexe)
+    cat("\n--- Répartition pour la CSP ---\n")
+    table(dfVacances$CSP)
+
+    # Pourcentage pour la CSP (plus parlant)
+    cat("\n--- Pourcentage pour la CSP (plus parlant) ---\n")
+    round(prop.table(table(dfVacances$CSP)) * 100, 1)
+    ```
+
+    ```{r}
+    # Analyse de la provenance géographique
+    cat("--- Répartition par Région d'origine ---\n")
+    tab_region <- table(dfVacances$Region_d_origine)
+    sort(round(prop.table(tab_region) * 100, 1), decreasing = TRUE)
+
+    # Analyse de la fidélité
+    cat("\n--- Est-ce leur premier séjour ? ---\n")
+    round(prop.table(table(dfVacances$Premier_sejour)) * 100, 1)
+
+    ```
+
+    ```{r}
+    # Visualisation de la provenance (Graphique à barres)
+    # On trie pour que ce soit plus lisible
+    barplot(sort(table(dfVacances$Region_d_origine), decreasing = TRUE), 
+            las = 2, 
+            cex.names = 0.7, 
+            col = "skyblue",
+            main = "Provenance des touristes")
+    ```
+
+    **Conclusion :**
+
+    L'échantillon est majoritairement masculin (**60%**) et relativement jeune (**médiane à 31 ans**). Les catégories "Autre", "Cadre moyen" et "Employé" représentent plus de 60% des répondants. La clientèle est majoritairement issue de la **Région Parisienne** et de **Rhône-Alpes**.
+
+    Pour la **Fidélité,** c'est très équilibré. Environ **51%** sont des habitués et **47%** découvrent le lieu. Ce sera intéressant de voir si les habitués sont plus indulgents (plus satisfaits) que les nouveaux.
+
+-   **Distribution de la satisfaction :** Histogramme de la variable `Satisfaction` pour voir si elle suit une loi normale.
+
+    ```{r}
+    cat("--- Résumé de la Satisfaction ---\n")
+    summary(dfVacances$Satisfaction)
+
+    cat("\nÉcart-type :", sd(dfVacances$Satisfaction), "\n")
+    ```
+
+    ```{r}
+    # On crée un histogramme avec une courbe de densité
+    hist(dfVacances$Satisfaction, 
+         main = "Distribution de la Satisfaction des Touristes", 
+         xlab = "Note de satisfaction (sur 20)", 
+         ylab = "Densité",
+         col = "steelblue", 
+         border = "white",
+         probability = TRUE,   
+         breaks = 12)          
+
+    lines(density(dfVacances$Satisfaction), col = "red", lwd = 2)
+    ```
+
+    ```{r}
+    shapiro.test(dfVacances$Satisfaction)
+    ```
+
+    ```{r}
+    boxplot(dfVacances$Satisfaction, 
+            horizontal = FALSE, 
+            main = "Satisfaction globale",
+            col = "lightgreen")
+    ```
+
+-   **Visualisation :** Boîtes à moustaches (`boxplot`) de la satisfaction selon le `Mode d'hébergement` ou le `Lieu de séjour,` ect.
+
+```{r}
+# Satisfaction selon le LIEU de séjour
+boxplot(Satisfaction ~ Lieu_de_sejour, data = dfVacances, 
+        las = 2,  # labels verticaux pour lisibilité
+        main = "Satisfaction par lieu de séjour",
+        xlab = "", ylab = "Satisfaction (0-20)",
+        col = rainbow(14))  # couleurs
+```
+
+```{r}
+# Satisfaction selon l'HÉBERGEMENT
+boxplot(Satisfaction ~ Mode_d_hebergement, data = dfVacances, 
+        main = "Satisfaction par mode d'hébergement",
+        xlab = "Type d'hébergement", ylab = "Satisfaction (0-20)",
+        col = c("lightblue", "lightgreen", "lightyellow", "lightpink"))
+```
+
+```{r}
+# Satisfaction selon le SEXE
+boxplot(satisfaction ~ sexe, data = Vacances, 
+        main = "Satisfaction selon le sexe",
+        xlab = "Sexe", ylab = "Satisfaction (0-20)",
+        col = c("pink", "lightblue"))
+```
+
+```{r}
+# Satisfaction selon la CSP
+boxplot(Satisfaction ~ CSP, data = dfVacances, 
+        las = 2,  # labels verticaux
+        main = "Satisfaction par catégorie socio-professionnelle",
+        xlab = "", ylab = "Satisfaction (0-20)",
+        col = rainbow(8))
+```
+
+```{r}
+# Satisfaction vs ÂGE
+plot(dfVacances$Age, dfVacances$Satisfaction,
+     xlab = "Âge (années)", ylab = "Satisfaction (0-20)",
+     main = "Satisfaction en fonction de l'âge",
+     pch = 19, col = "steelblue", cex = 0.7)
+# Ajouter une ligne de tendance
+abline(lm(Satisfaction ~ Age, data = dfVacances), col = "red", lwd = 2)
+```
+
+```{r}
+# Satisfaction vs DURÉE du séjour
+plot(dfVacances$Duree_du_sejour, dfVacances$Satisfaction,
+     xlab = "Durée du séjour (jours)", ylab = "Satisfaction (0-20)",
+     main = "Satisfaction en fonction de la durée",
+     pch = 19, col = "darkgreen", cex = 0.7)
+abline(lm(Satisfaction ~ Duree_du_sejour, data = dfVacances), col = "red", lwd = 2)
+```
+
+```{r}
+# Satisfaction vs DÉPENSE totale
+plot(dfVacances$Depense_totale, dfVacances$Satisfaction,
+     xlab = "Dépense totale (€)", ylab = "Satisfaction (0-20)",
+     main = "Satisfaction en fonction de la dépense",
+     pch = 19, col = "purple", cex = 0.7)
+abline(lm(Satisfaction ~ Depense_totale, data = dfVacances), col = "red", lwd = 2)
+```
+
+```{r}
+# Calculer les corrélations
+cor(dfVacances$Age, dfVacances$Satisfaction, use = "complete.obs")
+cor(dfVacances$Duree_du_sejour, dfVacances$Satisfaction, use = "complete.obs")
+cor(dfVacances$Depense_totale, dfVacances$Satisfaction, use = "complete.obs")
+```
+
+### 3. Analyse Bivariée : Les premiers facteurs d'influence
+
+Tester les relations individuelles entre chaque variable et la satisfaction.
+
+-   **Variables qualitatives :** Effectuer des tests de comparaison de moyennes (Test de Student pour le `Sexe` ou `Premier séjour`, ANOVA pour la `CSP` ou le `Lieu de séjour`) pour voir s'il existe des différences significatives de satisfaction.
+
+-   **Variables quantitatives :** Calculer les corrélations de Pearson ou Spearman entre la `Satisfaction` et des variables comme la `Dépense totale`, la `Durée du séjour` ou l' `Age`.
+
+### 4. Analyse de l'Image des Vacances (Variables 12 à 21)
+
+Ces 10 variables mesurent les attentes des touristes. Elles peuvent être corrélées entre elles.
+
+-   
+
+    ```{r}
+    vars_image <- c("Soleil", "Sport", "Contacts", "Club", "Monde", 
+                    "Confort", "Nature", "Tout_compris", "Repos_calme", "Famille")
+
+    mat_cor <- cor(dfVacances[vars_image], use = "complete.obs")
+
+    #print(mat_cor)
+
+    library(corrplot)
+
+    corrplot(mat_cor, 
+             method = "color",      # Colorer les cases
+             type = "upper",        # Afficher seulement la moitié supérieure (évite les doublons)
+             order = "hclust",      # Regrouper les variables proches automatiquement
+             addCoef.col = "black", # Afficher les coefficients de corrélation dans les cases
+             tl.col = "black",      # Couleur du texte (étiquettes)
+             tl.srt = 45,           # Rotation des étiquettes à 45 degrés
+             diag = FALSE,          # Ne pas afficher la diagonale (corrélation de 1 avec soi-même)
+             title = "Matrice de corrélation des attentes touristiques",
+             mar = c(0,0,1,0))      # Ajuster les marges pour voir le titre
+    ```
+
+    Afin d'identifier les facteurs influençant la satisfaction globale tout en évitant les biais de multicolinéarité (redondance d'information), une sélection de variables a été opérée parmi les 10 indicateurs d'image initiaux. Cette sélection s'appuie sur l'analyse de la matrice de corrélation de Spearman :
+
+    -   **Évitement de la redondance :** Les variables fortement corrélées ont été regroupées. Par exemple, le critère **"Club"** a été retenu pour représenter le besoin d'encadrement, car il est fortement lié à **"Tout_compris"** (r = 0,46). De même, **"Repos_calme"** a été conservé au détriment de **"Famille"** (r = 0,31), car il capte mieux l'essence de la détente psychologique recherchée.
+
+    -   **Indépendance des facteurs :** Les variables sélectionnées présentent des corrélations faibles entre elles, garantissant que chaque facteur apporte une information unique au modèle. On note par exemple l'opposition marquée entre **"Sport"** et **"Repos_calme"** (r = -0,36), justifiant l'inclusion de ces deux dimensions pour couvrir les profils de touristes "Actifs" et "Contemplatifs".
+
+    -   **Représentativité :** Les cinq dimensions retenues (**Sport, Club, Nature, Repos_calme, Confort**) couvrent l'intégralité du spectre des attentes touristiques identifiées dans le questionnaire, allant des besoins physiologiques aux besoins d'auto-réalisation.
+
+### 5. Modélisation Multivariée : Identifier les déterminants
+
+C'est l'étape clé pour répondre à la question centrale.
+
+-   **Régression Linéaire Multiple :** Construire un modèle où la satisfaction est la variable à expliquer :
+
+    ```{r}
+    modele_complet <- lm(Satisfaction ~ Sexe + Age + Mode_d_hebergement + 
+                         Duree_du_sejour + Depense_totale + 
+                         Sport + Club + Nature + Repos_calme + Confort, 
+                         data = dfVacances)
+    summary(modele_complet)
+    ```
+
+    -   **S**eulement trois variables d'opinion ont une influence statistiquement prouvée (P-value \< 0.05). Ce sont les véritables leviers de satisfaction :
+
+        -   **Le Sport (**$\beta = 1.44$) : C'est le facteur numéro 1. Pour chaque point gagné sur l'échelle du sport, la satisfaction globale augmente de **1,44 point**. C'est une influence massive et très significative (`***`).
+
+        -   **Le Confort (**$\beta = 1.04$) : C'est le deuxième pilier. Un touriste qui accorde de l'importance au confort (ou qui a trouvé le séjour confortable) verra sa satisfaction augmenter d'environ **1 point** par niveau d'échelle.
+
+        -   **Le Club (**$\beta = 0.35$) : L'aspect activités organisées joue aussi un rôle positif, bien que moins fort que le sport ou le confort.
+
+    -   Il est tout aussi important de noter ceux qui ne sont pas significatifs (P-value élevée) :
+
+        -   **Le profil démographique :** Ni l'**Âge**, ni le **Sexe** n'influencent la note finale. Un homme jeune et une femme senior ont les mêmes chances d'être satisfaits.
+
+        -   **Le portefeuille :** Ni la **Dépense totale**, ni la **Durée du séjour** ne sont significatives. Payer plus cher ou rester plus longtemps ne garantit pas un meilleur souvenir.
+
+        -   **L'Hébergement :** Aucun mode (Hôtel, Camping, etc.) ne se détache statistiquement. On peut être aussi heureux en tente qu'à l'hôtel.
+
+    -   **Qualité du modèle :**
+
+        **R-squared = 0.37 :** le modèle explique **37 %** de la variation de la satisfaction. En sciences humaines, c'est un score tout à fait honorable. Cela signifie que 37 % de ce qui rend un touriste heureux est capté par les variables (le reste dépendandrait peut être de facteurs non mesurés).
+
+-   
+
+-   **Le Modèle Final (Optimisé) en utilisant** **Stepwise**
+
+    ```{r}
+    modele_final <- step(modele_complet, direction = "both")
+    summary(modele_final)
+    ```
+
+    -   Le modèle final explique **34,6 %** (R-squared ajusté) de la variation de la satisfaction. Les facteurs d'influence se hiérarchisent ainsi ::
+
+        -   **Le Sport (Facteur Majeur) :** Avec un coefficient de **+1,40** ($p < 0,001$), c'est le moteur principal. Plus les touristes valorisent l'activité physique, plus leur satisfaction globale est élevée.
+
+        -   **Le Confort (Pilier Qualitatif) :** Avec un coefficient de **+1,08** ($p < 0,001$), c'est le second levier. La qualité des infrastructures et le bien-être matériel sont déterminants.
+
+        -   **Le Club (Complément d'Animation) :** Avec un coefficient de **+0,32** ($p = 0,011$), l'aspect "activités organisées" apporte un bonus de satisfaction non négligeable.
+
+    -   Pour les variables Sexe et Nature, bien que le processus `step` les ait gardées pour optimiser le modèle (critère AIC), elles ne sont pas statistiquement significatives au seuil classique de 5% ($p > 0,05$) :
+
+        -   **Le Sexe :** Les hommes semblent avoir une satisfaction légèrement inférieure aux femmes ($-0,48$), mais cette différence n'est pas assez marquée pour être généralisée.
+
+        -   **La Nature :** Elle a un coefficient négatif ($-0,22$), ce qui pourrait suggérer que les touristes les plus "sportifs/confort" sont moins sensibles à l'aspect nature sauvage, mais ce n'est pas significatif.
+
+-   
+
+-   
+
+### 6. Conclusion
+
+L'analyse montre que la satisfaction des touristes au Pays du Lac ne dépend ni de leur profil sociodémographique (âge, CSP), ni de l'effort financier consenti (dépense), ni de la durée du séjour. **La satisfaction est une affaire d'expérience vécue.** Elle repose sur un triptyque : l'offre sportive, le niveau de confort et la présence d'animations organisées (Club). Pour améliorer la satisfaction globale, les efforts doivent se concentrer prioritairement sur la qualité des équipements de confort et la diversité des activités physiques.
